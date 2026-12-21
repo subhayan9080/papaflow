@@ -1,0 +1,21 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { verifyPassword } from "@/lib/crypto";
+import { createSession, findUserByEmail, listOrgsForUser } from "@/lib/db";
+import { bad, readJson, withSessionCookie } from "@/lib/http";
+
+export async function POST(req: NextRequest) {
+  const body = await readJson(req);
+  const email = String(body.email ?? "").trim();
+  const password = String(body.password ?? "");
+  if (!email || !password) return bad("Email and password are required.");
+  const user = findUserByEmail(email);
+  if (!user || !verifyPassword(password, user.passwordHash)) return bad("That email and password do not match.", 401);
+  const orgs = listOrgsForUser(user.id);
+  if (!orgs.length) return bad("This account has no workspace.", 403);
+  const token = createSession(user.id, orgs[0].id);
+  return withSessionCookie(
+    NextResponse.json({ ok: true, token, user: { id: user.id, name: user.name, email: user.email } }),
+    token,
+    req,
+  );
+}

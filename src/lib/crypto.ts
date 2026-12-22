@@ -32,6 +32,10 @@ function key(): Buffer {
   return cachedKey;
 }
 
+export function resetSecretKeyCache() {
+  cachedKey = null;
+}
+
 export function encryptSecret(plain: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv("aes-256-gcm", key(), iv);

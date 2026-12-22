@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -87,6 +88,10 @@ function migrate(db: DatabaseSync) {
       org_id TEXT NOT NULL,
       expires_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS revoked_sessions (
+      token TEXT PRIMARY KEY,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS workflows (
       id TEXT PRIMARY KEY,
       org_id TEXT NOT NULL,
@@ -171,8 +176,8 @@ function seed(db: DatabaseSync) {
   if (Number(existing.c) > 0) return;
 
   const now = Date.now();
-  const userId = randomId("usr");
-  const orgId = randomId("org");
+  const userId = "usr_demo";
+  const orgId = "org_demo";
   // The demo account is reached through the "Continue with demo workspace" button, so it gets an unguessable random password.
   db.prepare("INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?,?,?,?,?)").run(
     userId,
@@ -184,8 +189,7 @@ function seed(db: DatabaseSync) {
   db.prepare("INSERT INTO orgs (id, name, slug, plan, created_at) VALUES (?,?,?,?,?)").run(orgId, "Northwind Ops", "northwind-ops", "pro", now);
   db.prepare("INSERT INTO memberships (user_id, org_id, role, created_at) VALUES (?,?,?,?)").run(userId, orgId, "owner", now);
 
-  const insertWf = (name: string, description: string, graph: WorkflowGraph, status: WorkflowStatus, webhookId: string | null, version = 1) => {
-    const id = randomId("wf");
+  const insertWf = (id: string, name: string, description: string, graph: WorkflowGraph, status: WorkflowStatus, webhookId: string | null, version = 1) => {
     db.prepare(
       "INSERT INTO workflows (id, org_id, name, description, graph_json, status, version, webhook_id, published_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
     ).run(id, orgId, name, description, JSON.stringify(graph), status, version, webhookId, status === "published" ? now : null, now, now);
@@ -214,10 +218,10 @@ function seed(db: DatabaseSync) {
     ],
   };
 
-  const wfIntake = insertWf("Demo: Lead intake triage", "Scores demo requests and routes them by tier. Runs from its hosted form.", demoGraph, "published", randomId("hook", 12));
-  insertWf("Demo: Weekday standup digest", "Posts a digest every weekday at 9:00 UTC once you connect Slack.", digest.graph, "draft", null);
-  insertWf("Demo: AI support triage", "Webhook in, AI classification, GitHub issue or Notion page out. Connect credentials to activate.", triage.graph, "draft", null);
-  insertWf("Demo: AI chat assistant", "Hosted chat page backed by an AI agent. Publish to try it.", chat.graph, "draft", null);
+  const wfIntake = insertWf("wf_demo_lead_intake", "Demo: Lead intake triage", "Scores demo requests and routes them by tier. Runs from its hosted form.", demoGraph, "published", "hook_demo_lead_intake");
+  insertWf("wf_demo_standup", "Demo: Weekday standup digest", "Posts a digest every weekday at 9:00 UTC once you connect Slack.", digest.graph, "draft", null);
+  insertWf("wf_demo_support", "Demo: AI support triage", "Webhook in, AI classification, GitHub issue or Notion page out. Connect credentials to activate.", triage.graph, "draft", null);
+  insertWf("wf_demo_chat", "Demo: AI chat assistant", "Hosted chat page backed by an AI agent. Publish to try it.", chat.graph, "draft", null);
 
   // Synthetic run history so the dashboard has something to show on first load.
   const samplePayloads = [
@@ -226,7 +230,7 @@ function seed(db: DatabaseSync) {
     { name: "Sofia Alvarez", email: "sofia@northstar.dev", company: "Northstar", budget: 7800, notes: "Route inbound demo requests to sales reps by region and budget." },
   ];
   samplePayloads.forEach((payload, i) => {
-    const runId = randomId("run");
+    const runId = `run_demo_${i}`;
     const started = now - (i + 1) * 36 * 60 * 1000 - i * 4200;
     const score = Math.round(Number(payload.budget) / 100) + (payload.notes.length > 40 ? 10 : 0);
     const hot = score > 50;
@@ -304,14 +308,67 @@ export function createUserWithOrg(input: { email: string; name: string; password
   return { user: toUser(db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as Row), org: toOrg(db.prepare("SELECT * FROM orgs WHERE id = ?").get(orgId) as Row) };
 }
 
+const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+function sessionSigningKey(): Buffer {
+  const secret = process.env.PAPAFLOW_SESSION_SECRET || process.env.PAPAFLOW_SECRET_KEY || "papaflow-session-signing-key";
+  return crypto.createHash("sha256").update(secret).digest();
+}
+
+function signSessionPayload(encoded: string): string {
+  return crypto.createHmac("sha256", sessionSigningKey()).update(encoded).digest("base64url");
+}
+
+interface SignedSessionPayload {
+  u: User;
+  o: Org;
+  r: string;
+  e: number;
+}
+
+function encodeSessionToken(user: User, org: Org, role: string, expiresAt: number): string {
+  const payload = Buffer.from(JSON.stringify({ u: user, o: org, r: role, e: expiresAt }), "utf8").toString("base64url");
+  return `ses_${payload}.${signSessionPayload(payload)}`;
+}
+
+function decodeSessionToken(token: string): SignedSessionPayload | null {
+  if (!token.startsWith("ses_")) return null;
+  const rest = token.slice(4);
+  const dot = rest.lastIndexOf(".");
+  if (dot <= 0) return null;
+  const payload = rest.slice(0, dot);
+  const signature = rest.slice(dot + 1);
+  const expected = signSessionPayload(payload);
+  const sigBuf = Buffer.from(signature);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SignedSessionPayload;
+    if (!parsed || !parsed.u?.id || !parsed.o?.id || typeof parsed.e !== "number") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function createSession(userId: string, orgId: string): string {
-  const token = randomId("ses", 24);
-  getDb().prepare("INSERT INTO sessions (token, user_id, org_id, expires_at) VALUES (?,?,?,?)").run(token, userId, orgId, Date.now() + 30 * 24 * 3600 * 1000);
+  const db = getDb();
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as Row | undefined;
+  const orgRow = db.prepare("SELECT * FROM orgs WHERE id = ?").get(orgId) as Row | undefined;
+  if (!userRow || !orgRow) throw new Error("Cannot create session for unknown user or workspace.");
+  const member = db.prepare("SELECT role FROM memberships WHERE user_id = ? AND org_id = ?").get(userId, orgId) as Row | undefined;
+  const expiresAt = Date.now() + SESSION_TTL_MS;
+  const token = encodeSessionToken(toUser(userRow), toOrg(orgRow), member?.role ?? "member", expiresAt);
+  db.prepare("INSERT OR REPLACE INTO sessions (token, user_id, org_id, expires_at) VALUES (?,?,?,?)").run(token, userId, orgId, expiresAt);
   return token;
 }
 
 export function deleteSession(token: string) {
-  getDb().prepare("DELETE FROM sessions WHERE token = ?").run(token);
+  const db = getDb();
+  const row = db.prepare("SELECT expires_at FROM sessions WHERE token = ?").get(token) as Row | undefined;
+  const expiresAt = Number(row?.expires_at ?? decodeSessionToken(token)?.e ?? Date.now() + SESSION_TTL_MS);
+  db.prepare("INSERT OR REPLACE INTO revoked_sessions (token, expires_at) VALUES (?,?)").run(token, expiresAt);
+  db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
 }
 
 export interface SessionInfo {
@@ -324,17 +381,43 @@ export interface SessionInfo {
 export function getSession(token: string | undefined | null): SessionInfo | null {
   if (!token) return null;
   const db = getDb();
+  const revoked = db.prepare("SELECT 1 AS x FROM revoked_sessions WHERE token = ?").get(token) as Row | undefined;
+  if (revoked) return null;
   const row = db.prepare("SELECT * FROM sessions WHERE token = ?").get(token) as Row | undefined;
-  if (!row) return null;
-  if (Number(row.expires_at) < Date.now()) {
-    deleteSession(token);
-    return null;
+  if (row) {
+    if (Number(row.expires_at) < Date.now()) {
+      deleteSession(token);
+      return null;
+    }
+    const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id) as Row | undefined;
+    const orgRow = db.prepare("SELECT * FROM orgs WHERE id = ?").get(row.org_id) as Row | undefined;
+    if (!userRow || !orgRow) return null;
+    const member = db.prepare("SELECT role FROM memberships WHERE user_id = ? AND org_id = ?").get(row.user_id, row.org_id) as Row | undefined;
+    return { token, user: toUser(userRow), org: toOrg(orgRow), role: member?.role ?? "member" };
   }
-  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(row.user_id) as Row | undefined;
-  const orgRow = db.prepare("SELECT * FROM orgs WHERE id = ?").get(row.org_id) as Row | undefined;
+  // Serverless instances don't share their local SQLite file, so accept a valid
+  // signed token issued by another instance and recreate the rows locally.
+  const embedded = decodeSessionToken(token);
+  if (!embedded || embedded.e < Date.now()) return null;
+  db.prepare("INSERT OR IGNORE INTO users (id, email, name, password_hash, created_at) VALUES (?,?,?,?,?)").run(
+    embedded.u.id,
+    embedded.u.email,
+    embedded.u.name,
+    "",
+    embedded.u.createdAt ?? Date.now(),
+  );
+  db.prepare("INSERT OR IGNORE INTO orgs (id, name, slug, plan, created_at) VALUES (?,?,?,?,?)").run(
+    embedded.o.id,
+    embedded.o.name,
+    embedded.o.slug,
+    embedded.o.plan,
+    embedded.o.createdAt ?? Date.now(),
+  );
+  db.prepare("INSERT OR IGNORE INTO memberships (user_id, org_id, role, created_at) VALUES (?,?,?,?)").run(embedded.u.id, embedded.o.id, embedded.r, Date.now());
+  const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(embedded.u.id) as Row | undefined;
+  const orgRow = db.prepare("SELECT * FROM orgs WHERE id = ?").get(embedded.o.id) as Row | undefined;
   if (!userRow || !orgRow) return null;
-  const member = db.prepare("SELECT role FROM memberships WHERE user_id = ? AND org_id = ?").get(row.user_id, row.org_id) as Row | undefined;
-  return { token, user: toUser(userRow), org: toOrg(orgRow), role: member?.role ?? "member" };
+  return { token, user: toUser(userRow), org: toOrg(orgRow), role: embedded.r };
 }
 
 export function getDemoSession(): { user: User; org: Org } | null {

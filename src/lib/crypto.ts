@@ -1,9 +1,14 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 function dataDir(): string {
-  return process.env.PAPAFLOW_DATA_DIR ?? path.join(process.cwd(), ".data");
+  if (process.env.PAPAFLOW_DATA_DIR) return process.env.PAPAFLOW_DATA_DIR;
+  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "papaflow-data");
+  }
+  return path.join(process.cwd(), ".data");
 }
 
 function loadKey(): Buffer {

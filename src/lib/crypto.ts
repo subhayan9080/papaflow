@@ -5,7 +5,7 @@ import path from "node:path";
 
 function dataDir(): string {
   if (process.env.PAPAFLOW_DATA_DIR) return process.env.PAPAFLOW_DATA_DIR;
-  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL) {
     return path.join(os.tmpdir(), "papaflow-data");
   }
   return path.join(process.cwd(), ".data");

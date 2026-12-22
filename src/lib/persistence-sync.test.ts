@@ -43,6 +43,7 @@ afterEach(async () => {
   const db = await import("./db");
   db.resetDbConnection();
   delete process.env.NETLIFY;
+  delete process.env.VERCEL;
   delete process.env.PAPAFLOW_DB_PATH;
   state.strongThrows = false;
   state.blobs.clear();
@@ -111,6 +112,38 @@ test("writes from a second instance keep earlier writes and release the lock", a
   const ids = third.db.listWorkflows("org_demo").map((w) => w.id);
   expect(ids).toContain(firstWf.id);
   expect(ids).toContain(secondWfId);
+});
+
+test("on Vercel the database uses the writable temp directory and skips Netlify Blobs", async () => {
+  process.env.VERCEL = "1";
+  state.strongThrows = true;
+  vi.resetModules();
+  const db = await import("./db");
+  const persistence = await import("./persistence");
+  expect(db.getDbFilePath()).toBe(path.join(os.tmpdir(), "papaflow.db"));
+
+  let wrote = false;
+  const handler = persistence.withDbWrite(async () => {
+    const wf = db.createWorkflow({ orgId: "org_demo", name: "Vercel workflow", description: "", graph: { nodes: [], edges: [] } });
+    wrote = Boolean(wf.id);
+    return Response.json({ ok: true });
+  });
+  const response = await handler();
+  expect(response.status).toBe(200);
+  expect(wrote).toBe(true);
+  expect(state.blobs.size).toBe(0);
+});
+
+test("a session created on a Vercel instance opens the dashboard on a fresh instance", async () => {
+  process.env.VERCEL = "1";
+  const first = await bootInstance();
+  const token = first.db.createSession("usr_demo", "org_demo");
+  await first.persistence.persistDb();
+
+  const second = await bootInstance();
+  await second.persistence.refreshDbFromBlob();
+  expect(second.db.getSession(token)?.user.id).toBe("usr_demo");
+  expect(second.db.getSession(token)?.org.id).toBe("org_demo");
 });
 
 test("a stale write lock from a crashed instance is recovered", async () => {

@@ -33,7 +33,7 @@ let dbInstance: DatabaseSync | null = null;
 function dbPath(): string {
   if (process.env.PAPAFLOW_DB_PATH) return process.env.PAPAFLOW_DB_PATH;
   // Serverless function bundles are read-only; only the OS temp dir is writable.
-  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL) {
     return path.join(os.tmpdir(), "papaflow.db");
   }
   return path.join(process.cwd(), ".data", "papaflow.db");

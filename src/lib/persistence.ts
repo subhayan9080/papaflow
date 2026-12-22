@@ -21,6 +21,13 @@ interface BlobStore {
 }
 
 function isServerless(): boolean {
+  return Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL);
+}
+
+// Netlify Blobs is only available inside Netlify's runtime; on Vercel the
+// app uses its per-instance temp SQLite file and self-signed session tokens.
+function blobSyncEnabled(): boolean {
+  if (process.env.VERCEL) return false;
   return Boolean(process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME);
 }
 
@@ -116,7 +123,7 @@ function installDbFile(remote: Buffer) {
 }
 
 async function refreshDbFromBlobUnlocked(): Promise<void> {
-  if (!isServerless()) return;
+  if (!blobSyncEnabled()) return;
   try {
     const data = await getBlobBuffer(DB_BLOB);
     if (data && data.byteLength > 0) {
@@ -184,7 +191,7 @@ async function releaseWriteLock(owner: string): Promise<void> {
 }
 
 async function persistDbUnlocked(): Promise<void> {
-  if (!isServerless()) return;
+  if (!blobSyncEnabled()) return;
   try {
     const db = getDb();
     db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -224,7 +231,7 @@ export function withDbRead<Args extends unknown[]>(handler: Handler<Args>): Hand
 export function withDbWrite<Args extends unknown[]>(handler: Handler<Args>): Handler<Args> {
   return (...args: Args) =>
     runLocalExclusive(async () => {
-      const lockOwner = isServerless() ? await acquireWriteLock() : null;
+      const lockOwner = blobSyncEnabled() ? await acquireWriteLock() : null;
       await refreshDbFromBlobUnlocked();
       try {
         return await handler(...args);

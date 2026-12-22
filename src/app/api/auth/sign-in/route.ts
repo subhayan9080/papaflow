@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { verifyPassword } from "@/lib/crypto";
 import { createSession, findUserByEmail, listOrgsForUser } from "@/lib/db";
 import { bad, readJson, withSessionCookie } from "@/lib/http";
 
-export async function POST(req: NextRequest) {
+async function POSTImpl(req: NextRequest) {
   const body = await readJson(req);
   const email = String(body.email ?? "").trim();
   const password = String(body.password ?? "");
@@ -19,3 +20,5 @@ export async function POST(req: NextRequest) {
     req,
   );
 }
+
+export const POST = withDbWrite(POSTImpl);

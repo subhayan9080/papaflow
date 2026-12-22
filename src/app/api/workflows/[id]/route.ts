@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbRead, withDbWrite } from "@/lib/persistence";
 import { deleteWorkflow, getWorkflow, updateWorkflow } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { sanitizeGraph } from "@/lib/validate";
@@ -6,7 +7,7 @@ import type { WorkflowGraph } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(req: NextRequest, ctx: Ctx) {
+async function GETImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   return json({ workflow: wf });
 }
 
-export async function PATCH(req: NextRequest, ctx: Ctx) {
+async function PATCHImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -38,7 +39,7 @@ export async function PATCH(req: NextRequest, ctx: Ctx) {
   return json({ workflow: updated });
 }
 
-export async function DELETE(req: NextRequest, ctx: Ctx) {
+async function DELETEImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -47,3 +48,7 @@ export async function DELETE(req: NextRequest, ctx: Ctx) {
   deleteWorkflow(id);
   return json({ ok: true });
 }
+
+export const GET = withDbRead(GETImpl);
+export const PATCH = withDbWrite(PATCHImpl);
+export const DELETE = withDbWrite(DELETEImpl);

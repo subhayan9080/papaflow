@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
+import { withDbRead } from "@/lib/persistence";
 import { listRuns } from "@/lib/db";
 import { json, sessionFromRequest, unauthorized } from "@/lib/http";
 
-export async function GET(req: NextRequest) {
+async function GETImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const url = new URL(req.url);
@@ -12,3 +13,5 @@ export async function GET(req: NextRequest) {
   const runs = listRuns(session.org.id, { workflowId, status, limit });
   return json({ runs });
 }
+
+export const GET = withDbRead(GETImpl);

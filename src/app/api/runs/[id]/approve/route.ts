@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getRun, getRunWithSteps } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { resumeRun } from "@/lib/runner";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -25,3 +26,5 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return bad(err instanceof Error ? err.message : "Could not resume the run.", 400);
   }
 }
+
+export const POST = withDbWrite(POSTImpl);

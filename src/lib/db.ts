@@ -39,6 +39,22 @@ function dbPath(): string {
   return path.join(process.cwd(), ".data", "papaflow.db");
 }
 
+export function getDbFilePath(): string {
+  return dbPath();
+}
+
+export function resetDbConnection() {
+  const g = globalThis as unknown as { __papaflowDb?: DatabaseSync };
+  if (dbInstance) {
+    try { dbInstance.close(); } catch { /* already closed */ }
+    dbInstance = null;
+  }
+  if (g.__papaflowDb) {
+    try { g.__papaflowDb.close(); } catch { /* already closed */ }
+    delete g.__papaflowDb;
+  }
+}
+
 function open(): DatabaseSync {
   const file = dbPath();
   fs.mkdirSync(path.dirname(file), { recursive: true });

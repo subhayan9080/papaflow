@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbRead, withDbWrite } from "@/lib/persistence";
 import { getOrg, getWorkflowByWebhook, usageThisMonth } from "@/lib/db";
 import { bad, json, readJson } from "@/lib/http";
 import { checkRunQuota, planViolations, startRun } from "@/lib/runner";
@@ -22,7 +23,7 @@ function parseFields(raw: unknown): FormField[] {
   }
 }
 
-export async function GET(_req: NextRequest, ctx: Ctx) {
+async function GETImpl(_req: NextRequest, ctx: Ctx) {
   const { workflowId, nodeId } = await ctx.params;
   const wf = getWorkflowByWebhook(workflowId);
   if (!wf || wf.status !== "published") return bad("This form is not published yet.", 404);
@@ -35,7 +36,7 @@ export async function GET(_req: NextRequest, ctx: Ctx) {
   });
 }
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const { workflowId, nodeId } = await ctx.params;
   const wf = getWorkflowByWebhook(workflowId);
   if (!wf || wf.status !== "published") return bad("This form is not published yet.", 404);
@@ -64,3 +65,6 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return bad(err instanceof Error ? err.message : "Submission failed to start a run.", 500);
   }
 }
+
+export const GET = withDbRead(GETImpl);
+export const POST = withDbWrite(POSTImpl);

@@ -1,16 +1,17 @@
 import type { NextRequest } from "next/server";
+import { withDbRead, withDbWrite } from "@/lib/persistence";
 import { countCredentials, createCredential, getOrg, listCredentials } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { credentialTypeDef } from "@/lib/node-catalog";
 import { getPlan } from "@/lib/plans";
 
-export async function GET(req: NextRequest) {
+async function GETImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   return json({ credentials: listCredentials(session.org.id) });
 }
 
-export async function POST(req: NextRequest) {
+async function POSTImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const body = await readJson(req);
@@ -35,3 +36,6 @@ export async function POST(req: NextRequest) {
   const cred = createCredential({ orgId: org.id, name, type, secret });
   return json({ credential: cred }, 201);
 }
+
+export const GET = withDbRead(GETImpl);
+export const POST = withDbWrite(POSTImpl);

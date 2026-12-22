@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
+import { withDbRead } from "@/lib/persistence";
 import { aiProviderName } from "@/lib/ai";
 import { getOrg } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { planAllows } from "@/lib/plans";
 import { planWorkflow } from "@/lib/planner";
 
-export async function POST(req: NextRequest) {
+async function POSTImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const org = getOrg(session.org.id)!;
@@ -23,3 +24,5 @@ export async function POST(req: NextRequest) {
     return bad(err instanceof Error ? err.message : "Could not build a workflow.", 500);
   }
 }
+
+export const POST = withDbRead(POSTImpl);

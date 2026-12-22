@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getWorkflow, listSchedulesForWorkflow, publishWorkflow, unpublishWorkflow, updateWorkflow, validateCron } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { getPlan, planAllows } from "@/lib/plans";
@@ -6,7 +7,7 @@ import { planViolations } from "@/lib/runner";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -34,3 +35,5 @@ export async function POST(req: NextRequest, ctx: Ctx) {
   const updated = publishWorkflow(id);
   return json({ workflow: updated, schedules: listSchedulesForWorkflow(id), plan: getPlan(org.plan).id });
 }
+
+export const POST = withDbWrite(POSTImpl);

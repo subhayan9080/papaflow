@@ -1,8 +1,9 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { createSession, switchSessionOrg } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized, withSessionCookie } from "@/lib/http";
 
-export async function POST(req: NextRequest) {
+async function POSTImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const body = await readJson(req);
@@ -13,3 +14,5 @@ export async function POST(req: NextRequest) {
   const token = createSession(session.user.id, orgId);
   return withSessionCookie(json({ ok: true }), token, req);
 }
+
+export const POST = withDbWrite(POSTImpl);

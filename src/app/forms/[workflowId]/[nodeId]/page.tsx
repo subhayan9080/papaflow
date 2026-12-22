@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getWorkflowByWebhook } from "@/lib/db";
+import { refreshDbFromBlob } from "@/lib/persistence";
 import { PublicForm, type PublicFormField } from "@/components/public-form";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,7 @@ function parseFields(raw: unknown): PublicFormField[] {
 }
 
 export default async function PublicFormPage({ params }: { params: Promise<{ workflowId: string; nodeId: string }> }) {
+  await refreshDbFromBlob();
   const { workflowId, nodeId } = await params;
   const wf = getWorkflowByWebhook(workflowId);
   const node = wf && wf.status === "published" ? wf.graph.nodes.find((n) => n.id === nodeId && n.type === "trigger.form") : null;

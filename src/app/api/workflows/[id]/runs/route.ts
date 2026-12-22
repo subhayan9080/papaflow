@@ -1,10 +1,11 @@
 import type { NextRequest } from "next/server";
+import { withDbRead } from "@/lib/persistence";
 import { getWorkflow, listRuns } from "@/lib/db";
 import { bad, json, sessionFromRequest, unauthorized } from "@/lib/http";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-export async function GET(req: NextRequest, ctx: Ctx) {
+async function GETImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -14,3 +15,5 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const limit = Number(url.searchParams.get("limit") ?? 30) || 30;
   return json({ runs: listRuns(session.org.id, { workflowId: id, limit }) });
 }
+
+export const GET = withDbRead(GETImpl);

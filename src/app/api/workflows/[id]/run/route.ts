@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getRunWithSteps, getWorkflow, usageThisMonth } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { triggerKindOf } from "@/lib/node-catalog";
@@ -30,7 +31,7 @@ function sampleDataFor(kind: TriggerKind, node: { config: Record<string, unknown
   return { message: "Test webhook payload", amount: 1500, email: "test@example.com", name: "Test Contact" };
 }
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const { id } = await ctx.params;
@@ -61,3 +62,5 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return bad(err instanceof Error ? err.message : "Run failed to start.", 500);
   }
 }
+
+export const POST = withDbWrite(POSTImpl);

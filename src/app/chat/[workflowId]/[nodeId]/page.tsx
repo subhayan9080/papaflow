@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { getWorkflowByWebhook } from "@/lib/db";
+import { refreshDbFromBlob } from "@/lib/persistence";
 import { PublicChat } from "@/components/public-chat";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +8,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Chat · PapaFlow" };
 
 export default async function PublicChatPage({ params }: { params: Promise<{ workflowId: string; nodeId: string }> }) {
+  await refreshDbFromBlob();
   const { workflowId, nodeId } = await params;
   const wf = getWorkflowByWebhook(workflowId);
   const node = wf && wf.status === "published" ? wf.graph.nodes.find((n) => n.id === nodeId && n.type === "trigger.chat") : null;

@@ -1,10 +1,11 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { getOrg, updateOrg } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { PLANS } from "@/lib/plans";
 import type { PlanId } from "@/lib/types";
 
-export async function PATCH(req: NextRequest) {
+async function PATCHImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const body = await readJson(req);
@@ -22,3 +23,5 @@ export async function PATCH(req: NextRequest) {
   const org = updateOrg(session.org.id, { name, plan });
   return json({ org, plan: plan ? getOrg(session.org.id)?.plan : undefined });
 }
+
+export const PATCH = withDbWrite(PATCHImpl);

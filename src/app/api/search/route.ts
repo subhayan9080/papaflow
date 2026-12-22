@@ -1,11 +1,12 @@
 import type { NextRequest } from "next/server";
+import { withDbRead } from "@/lib/persistence";
 import { bad, json, sessionFromRequest, unauthorized } from "@/lib/http";
 import { getDb } from "@/lib/db";
 import { searchDocuments, type SearchType } from "@/lib/search";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest) {
+async function GETImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
 
@@ -34,3 +35,5 @@ export async function GET(req: NextRequest) {
   const tookMs = Math.round((performance.now() - started) * 10) / 10;
   return json({ ...response, tookMs });
 }
+
+export const GET = withDbRead(GETImpl);

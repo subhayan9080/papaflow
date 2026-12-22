@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbRead, withDbWrite } from "@/lib/persistence";
 import { countWorkflows, createWorkflow, listWorkflows, getOrg } from "@/lib/db";
 import { bad, json, readJson, sessionFromRequest, unauthorized } from "@/lib/http";
 import { getPlan } from "@/lib/plans";
@@ -6,13 +7,13 @@ import { getTemplate } from "@/lib/templates";
 import { sanitizeGraph } from "@/lib/validate";
 import type { WorkflowGraph } from "@/lib/types";
 
-export async function GET(req: NextRequest) {
+async function GETImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   return json({ workflows: listWorkflows(session.org.id) });
 }
 
-export async function POST(req: NextRequest) {
+async function POSTImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
   const body = await readJson(req);
@@ -41,3 +42,6 @@ export async function POST(req: NextRequest) {
   const wf = createWorkflow({ orgId: org.id, name, description, graph, status: "draft" });
   return json({ workflow: wf }, 201);
 }
+
+export const GET = withDbRead(GETImpl);
+export const POST = withDbWrite(POSTImpl);

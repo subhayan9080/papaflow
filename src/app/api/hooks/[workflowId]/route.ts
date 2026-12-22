@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getWorkflowByWebhook, usageThisMonth } from "@/lib/db";
 import { bad, json, sessionFromRequest } from "@/lib/http";
 import { checkRunQuota, planViolations, startRun } from "@/lib/runner";
@@ -6,7 +7,7 @@ import type { TriggerKind } from "@/lib/types";
 
 type Ctx = { params: Promise<{ workflowId: string }> };
 
-export async function POST(req: NextRequest, ctx: Ctx) {
+async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const { workflowId } = await ctx.params;
   const wf = getWorkflowByWebhook(workflowId);
   if (!wf || wf.status !== "published") return bad("No published workflow has that webhook URL.", 404);
@@ -42,3 +43,5 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     return bad(err instanceof Error ? err.message : "Run failed to start.", 500);
   }
 }
+
+export const POST = withDbWrite(POSTImpl);

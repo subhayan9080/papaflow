@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Cron } from "croner";
 import { decryptSecret, encryptSecret, hashPassword, randomId } from "./crypto";
@@ -29,7 +30,12 @@ type Row = Record<string, any>;
 let dbInstance: DatabaseSync | null = null;
 
 function dbPath(): string {
-  return process.env.PAPAFLOW_DB_PATH ?? path.join(process.cwd(), ".data", "papaflow.db");
+  if (process.env.PAPAFLOW_DB_PATH) return process.env.PAPAFLOW_DB_PATH;
+  // Serverless function bundles are read-only; only the OS temp dir is writable.
+  if (process.env.NETLIFY || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), "papaflow.db");
+  }
+  return path.join(process.cwd(), ".data", "papaflow.db");
 }
 
 function open(): DatabaseSync {

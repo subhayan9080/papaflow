@@ -1,7 +1,12 @@
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import zlib from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
+  MAX_RESPONSE_BYTES,
   blockedIpReason,
   pinnedLookup,
+  pinnedNodeRequest,
   resolveAndValidateUrl,
   safeFetch,
   type PinnedTransport,
@@ -171,5 +176,111 @@ describe("SSRF protection", () => {
       { method: "POST", body: '{"a":1}', redirect: "manual", contentType: "application/json" },
       { method: "GET", body: undefined, redirect: "manual", contentType: undefined },
     ]);
+  });
+
+  it("drops Authorization, Cookie, API key headers and the body on cross-origin redirects", async () => {
+    const resolver: Resolver = async () => [PUBLIC];
+    const calls: Array<{ url: string; method?: string; headers: Record<string, string>; body?: unknown }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const headers = { ...((init?.headers ?? {}) as Record<string, string>) };
+      calls.push({ url: String(input), method: init?.method, headers, body: init?.body });
+      if (calls.length === 1) {
+        return new Response(null, { status: 307, headers: { location: "https://other.example/next" } });
+      }
+      return new Response("ok", { status: 200 });
+    };
+    const res = await safeFetch(
+      "https://example.com/start",
+      {
+        method: "POST",
+        headers: {
+          authorization: "Bearer secret",
+          cookie: "sid=1",
+          "x-api-key": "k1",
+          "x-goog-api-key": "k2",
+          "content-type": "application/json",
+          "x-keep": "1",
+        },
+        body: '{"a":1}',
+      },
+      { fetchImpl, resolver },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].headers.authorization).toBe("Bearer secret");
+    expect(calls[0].body).toBe('{"a":1}');
+    expect(calls[1].method).toBe("GET");
+    expect(calls[1].body).toBeUndefined();
+    expect(calls[1].headers).toEqual({ "x-keep": "1" });
+  });
+
+  it("keeps credentials and body on same-origin redirects", async () => {
+    const resolver: Resolver = async () => [PUBLIC];
+    const calls: Array<{ method?: string; headers: Record<string, string>; body?: unknown }> = [];
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      calls.push({
+        method: init?.method,
+        headers: { ...((init?.headers ?? {}) as Record<string, string>) },
+        body: init?.body,
+      });
+      if (calls.length === 1) {
+        return new Response(null, { status: 307, headers: { location: "https://example.com/next" } });
+      }
+      return new Response("ok", { status: 200 });
+    };
+    const res = await safeFetch(
+      "https://example.com/start",
+      { method: "POST", headers: { authorization: "Bearer secret", "content-type": "text/plain" }, body: "payload" },
+      { fetchImpl, resolver },
+    );
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(2);
+    expect(calls[1].method).toBe("POST");
+    expect(calls[1].headers.authorization).toBe("Bearer secret");
+    expect(calls[1].body).toBe("payload");
+  });
+
+  it("rejects HTTP responses over 5 MB compressed or decompressed", async () => {
+    const big = Buffer.alloc(MAX_RESPONSE_BYTES + 1, 0x61);
+    const gzipBomb = zlib.gzipSync(Buffer.alloc(MAX_RESPONSE_BYTES + 1, 0x62));
+    const server = http.createServer((req, res) => {
+      res.on("error", () => {});
+      if (req.url === "/raw") {
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": String(big.length) });
+        res.end(big);
+      } else if (req.url === "/gzip") {
+        res.writeHead(200, { "content-encoding": "gzip", "content-length": String(gzipBomb.length) });
+        res.end(gzipBomb);
+      } else {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("ok");
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const target = { address: "127.0.0.1", family: 4 as const };
+      await expect(
+        pinnedNodeRequest(new URL(`http://127.0.0.1:${port}/raw`), target, { method: "GET", headers: {} }),
+      ).rejects.toThrow(/5 MB/i);
+      await expect(
+        pinnedNodeRequest(new URL(`http://127.0.0.1:${port}/gzip`), target, { method: "GET", headers: {} }),
+      ).rejects.toThrow(/5 MB/i);
+      const ok = await pinnedNodeRequest(new URL(`http://127.0.0.1:${port}/ok`), target, {
+        method: "GET",
+        headers: {},
+      });
+      expect(await ok.text()).toBe("ok");
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("blocks all 6to4 (2002::/16) addresses", () => {
+    for (const ip of ["2002::1", "2002:7f00:1::", "2002:c0a8:0101::1", "2002:0808:0808::1"]) {
+      expect(blockedIpReason(ip), ip).not.toBeNull();
+    }
+    expect(blockedIpReason("2001:4860:4860::8888")).toBeNull();
   });
 });

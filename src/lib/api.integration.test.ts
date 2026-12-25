@@ -238,25 +238,32 @@ describe("auth and sessions", () => {
   });
 
   it("rate limits repeated sign-in attempts with 429 and Retry-After", async () => {
-    const { email } = await newWorkspace();
-    const headers = { "x-forwarded-for": "203.0.113.50" };
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const wrong = await signInRoute.POST(
-        request("/api/auth/sign-in", { method: "POST", body: { email, password: "wrong-password" }, headers }),
+    const previousVercel = process.env.VERCEL;
+    process.env.VERCEL = "1";
+    try {
+      const { email } = await newWorkspace();
+      const headers = { "x-vercel-forwarded-for": "203.0.113.50" };
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const wrong = await signInRoute.POST(
+          request("/api/auth/sign-in", { method: "POST", body: { email, password: "wrong-password" }, headers }),
+        );
+        expect(wrong.status).toBe(401);
+      }
+      const blocked = await signInRoute.POST(
+        request("/api/auth/sign-in", { method: "POST", body: { email, password: "correct-horse-battery" }, headers }),
       );
-      expect(wrong.status).toBe(401);
-    }
-    const blocked = await signInRoute.POST(
-      request("/api/auth/sign-in", { method: "POST", body: { email, password: "correct-horse-battery" }, headers }),
-    );
-    expect(blocked.status).toBe(429);
-    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect((await jsonBody(blocked)).error).toMatch(/too many requests/i);
+      expect(blocked.status).toBe(429);
+      expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+      expect((await jsonBody(blocked)).error).toMatch(/too many requests/i);
 
-    const otherEmail = await signInRoute.POST(
-      request("/api/auth/sign-in", { method: "POST", body: { email: nextEmail("other"), password: "wrong-password" }, headers }),
-    );
-    expect(otherEmail.status).toBe(401);
+      const otherEmail = await signInRoute.POST(
+        request("/api/auth/sign-in", { method: "POST", body: { email: nextEmail("other"), password: "wrong-password" }, headers }),
+      );
+      expect(otherEmail.status).toBe(401);
+    } finally {
+      if (previousVercel === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = previousVercel;
+    }
   });
 
   it("opens the seeded demo workspace and runs its published form workflow end to end", async () => {

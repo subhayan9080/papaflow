@@ -252,16 +252,45 @@ const slackSend: NodeExecutor = async (ctx) => {
   return { output: { ok: true, channel, ts: data?.ts ?? null } };
 };
 
+const DISCORD_WEBHOOK_HOSTS = new Set(["discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"]);
+const DISCORD_WEBHOOK_PATH = /^\/api\/(?:v\d+\/)?webhooks\/\d+\/[A-Za-z0-9_-]+\/?$/;
+
+export function assertDiscordWebhookUrl(raw: string): URL {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new Error("Discord connection has an invalid webhook URL.");
+  }
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (
+    url.protocol !== "https:" ||
+    url.username ||
+    url.password ||
+    url.port !== "" ||
+    !DISCORD_WEBHOOK_HOSTS.has(host) ||
+    !DISCORD_WEBHOOK_PATH.test(url.pathname)
+  ) {
+    throw new Error("Discord connection must be a Discord webhook URL (https://discord.com/api/webhooks/...).");
+  }
+  return url;
+}
+
 const discordSend: NodeExecutor = async (ctx) => {
   const scope = scopeOf(ctx);
-  const url = secretField(needSecret(ctx, ctx.node.config.credential, "Discord"), "webhookUrl", "Discord");
+  const rawUrl = secretField(needSecret(ctx, ctx.node.config.credential, "Discord"), "webhookUrl", "Discord");
+  const url = assertDiscordWebhookUrl(rawUrl);
   const content = renderString(ctx.node.config.content ?? "", scope);
-  const res = await ctx.fetchImpl(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ content }),
-    signal: AbortSignal.timeout(20000),
-  });
+  const res = await safeFetch(
+    url.toString(),
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content }),
+      signal: AbortSignal.timeout(20000),
+    },
+    { fetchImpl: ctx.fetchImpl },
+  );
   if (!res.ok) throw new Error(`Discord webhook failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
   return { output: { ok: true } };
 };

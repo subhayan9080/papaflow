@@ -133,6 +133,7 @@ function blockedIpv6Reason(bytes: number[]): string | null {
   if (zero(0, 16)) return "unspecified address";
   if (zero(0, 15) && bytes[15] === 1) return "loopback address";
   if (zero(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) return blockedIpv4Reason(bytes.slice(12));
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) return "6to4 address";
   if (zero(0, 12)) return blockedIpv4Reason(bytes.slice(12));
   if (bytes[0] === 0x00 && bytes[1] === 0x64 && bytes[2] === 0xff && bytes[3] === 0x9b && zero(4, 12)) {
     const reason = blockedIpv4Reason(bytes.slice(12));
@@ -228,6 +229,8 @@ export function pinnedLookup(target: ResolvedAddress): LookupFunction {
   }) as LookupFunction;
 }
 
+export const MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
 export async function pinnedNodeRequest(url: URL, target: ResolvedAddress, init: PinnedRequestInit): Promise<Response> {
   const headers: Record<string, string> = { ...init.headers };
   const hasHeader = (name: string) => Object.keys(headers).some((key) => key.toLowerCase() === name);
@@ -248,9 +251,25 @@ export async function pinnedNodeRequest(url: URL, target: ResolvedAddress, init:
     const send = url.protocol === "https:" ? https.request : http.request;
     const req = send(url, options, (res) => {
       const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer | string) => chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk));
+      let received = 0;
+      let exceeded = false;
+      res.on("data", (chunk: Buffer | string) => {
+        if (exceeded) return;
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        received += buf.length;
+        if (received > MAX_RESPONSE_BYTES) {
+          exceeded = true;
+          chunks.length = 0;
+          res.destroy();
+          req.destroy();
+          reject(new Error("Response body exceeds the 5 MB limit."));
+          return;
+        }
+        chunks.push(buf);
+      });
       res.on("error", reject);
       res.on("end", () => {
+        if (exceeded) return;
         try {
           const outHeaders = new Headers();
           for (const [key, value] of Object.entries(res.headers)) {
@@ -263,13 +282,17 @@ export async function pinnedNodeRequest(url: URL, target: ResolvedAddress, init:
             try {
               data =
                 encoding === "gzip"
-                  ? zlib.gunzipSync(data)
+                  ? zlib.gunzipSync(data, { maxOutputLength: MAX_RESPONSE_BYTES })
                   : encoding === "deflate"
-                    ? zlib.inflateSync(data)
-                    : zlib.brotliDecompressSync(data);
+                    ? zlib.inflateSync(data, { maxOutputLength: MAX_RESPONSE_BYTES })
+                    : zlib.brotliDecompressSync(data, { maxOutputLength: MAX_RESPONSE_BYTES });
               outHeaders.delete("content-encoding");
               outHeaders.delete("content-length");
-            } catch {
+            } catch (err) {
+              if ((err as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+                reject(new Error("Decompressed response body exceeds the 5 MB limit."));
+                return;
+              }
               // Leave the raw body when it is not actually compressed.
             }
           }
@@ -287,7 +310,32 @@ export async function pinnedNodeRequest(url: URL, target: ResolvedAddress, init:
   });
 }
 
-function redirectRequest(status: number, method: string, headers: Record<string, string>, body: string | undefined) {
+function isSensitiveRedirectHeader(name: string): boolean {
+  const lower = name.toLowerCase();
+  return (
+    lower === "authorization" ||
+    lower === "proxy-authorization" ||
+    lower === "cookie" ||
+    lower === "apikey" ||
+    lower.includes("api-key") ||
+    lower.includes("api_key")
+  );
+}
+
+function redirectRequest(
+  status: number,
+  method: string,
+  headers: Record<string, string>,
+  body: string | undefined,
+  crossOrigin: boolean,
+) {
+  if (crossOrigin) {
+    const nextHeaders: Record<string, string> = {};
+    for (const [key, value] of Object.entries(headers)) {
+      if (!isSensitiveRedirectHeader(key) && !/^content-(type|length|encoding)$/i.test(key)) nextHeaders[key] = value;
+    }
+    return { method: method === "HEAD" ? "HEAD" : "GET", headers: nextHeaders, body: undefined };
+  }
   if (status === 303 || ((status === 301 || status === 302) && method !== "GET" && method !== "HEAD")) {
     const nextHeaders: Record<string, string> = {};
     for (const [key, value] of Object.entries(headers)) {
@@ -335,7 +383,7 @@ export async function safeFetch(
     } catch {
       throw new Error("Redirect target is not a valid URL.");
     }
-    const next = redirectRequest(res.status, method, headers, body);
+    const next = redirectRequest(res.status, method, headers, body, nextUrl.origin !== target.url.origin);
     method = next.method;
     headers = next.headers;
     body = next.body;

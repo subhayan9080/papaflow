@@ -67,11 +67,21 @@ export function resetRateLimits() {
   lastSweep = 0;
 }
 
+function firstHeaderValue(value: string | null): string | null {
+  const first = value?.split(",")[0]?.trim();
+  return first || null;
+}
+
 export function clientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  const first = forwarded?.split(",")[0]?.trim();
-  if (first) return first;
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+  if (process.env.VERCEL) {
+    const vercelIp = firstHeaderValue(req.headers.get("x-vercel-forwarded-for"));
+    if (vercelIp) return vercelIp;
+  }
+  if (process.env.NETLIFY) {
+    const netlifyIp = req.headers.get("x-nf-client-connection-ip")?.trim();
+    if (netlifyIp) return netlifyIp;
+  }
+  return "unknown";
 }
 
 export function rateLimit(req: NextRequest, specs: RateLimitBucket[], now = Date.now()): NextResponse | null {

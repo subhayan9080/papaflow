@@ -271,6 +271,52 @@ describe("executeGraph", () => {
     expect(store.steps.get("slack")?.output).toEqual({ ok: true, channel: "#sales", ts: "1700.01" });
   });
 
+  it("sends Discord webhooks through safeFetch and rejects non-Discord URLs", async () => {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const fetchImpl = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return jsonResponse({ ok: true });
+    }) as typeof fetch;
+    const run = (webhookUrl: string) =>
+      executeGraph({
+        graph: {
+          nodes: [
+            node("t", "trigger.manual"),
+            node("discord", "discord.send", { credential: "cred_discord", content: "Lead: {{ $json.message }}" }),
+          ],
+          edges: [edge("t", "discord")],
+        },
+        runId: "r-discord",
+        orgId: "o",
+        workflowId: "w",
+        trigger: manualTrigger,
+        store: memoryStore(),
+        getSecret: (id) => (id === "cred_discord" ? JSON.stringify({ webhookUrl }) : null),
+        executors: EXECUTORS,
+        fetchImpl,
+      });
+
+    const ok = await run("https://discord.com/api/webhooks/123456789/abc_DEF-123");
+    expect(ok.status).toBe("success");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://discord.com/api/webhooks/123456789/abc_DEF-123");
+    expect(calls[0].init?.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init?.body))).toEqual({ content: "Lead: hello world" });
+
+    for (const bad of [
+      "https://evil.example/api/webhooks/123456789/abc_DEF-123",
+      "https://discord.com.evil.example/api/webhooks/123456789/abc_DEF-123",
+      "http://discord.com/api/webhooks/123456789/abc_DEF-123",
+      "https://discord.com/api/webhooks/123456789/abc_DEF-123/../../channels/1/messages",
+      "https://discord.com/channels/1/messages",
+    ]) {
+      const res = await run(bad);
+      expect(res.status, bad).toBe("error");
+      expect(res.error, bad).toMatch(/Discord webhook URL/i);
+    }
+    expect(calls).toHaveLength(1);
+  });
+
   it("fails clearly when a connector has no credential selected", async () => {
     const store = memoryStore();
     const graph: WorkflowGraph = {

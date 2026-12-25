@@ -1,0 +1,864 @@
+openapi: 3.1.0
+info:
+  title: PapaFlow API
+  version: 0.1.0
+  description: |
+    PapaFlow workflow automation API. Timestamps are Unix epoch milliseconds.
+    Auth uses the httpOnly `pf_session` cookie or the `x-pf-session` header.
+    Errors always use the shape `{ "error": string }`. Rate-limited responses
+    include `Retry-After` in seconds. The API is currently unversioned under
+    `/api`; breaking changes will move to `/api/v1`.
+servers:
+  - url: /
+security:
+  - cookieAuth: []
+  - sessionHeader: []
+paths:
+  /api/auth/sign-in:
+    post:
+      summary: Sign in with email and password
+      security: []
+      description: 10 attempts per 15 minutes per IP+email and 30 per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, token, user]
+                properties:
+                  ok: { type: boolean, const: true }
+                  token: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/auth/sign-up:
+    post:
+      summary: Create a user and workspace
+      security: []
+      description: 10 requests per hour per IP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, orgName]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                orgName: { type: string }
+      responses:
+        "200":
+          description: Account created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, token, user]
+                properties:
+                  ok: { type: boolean, const: true }
+                  token: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/auth/sign-out:
+    post:
+      summary: Clear the session cookie
+      security: []
+      responses:
+        "200":
+          description: Signed out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+  /api/auth/demo:
+    post:
+      summary: Start a demo workspace session
+      security: []
+      responses:
+        "200":
+          description: Demo session created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, token, user]
+                properties:
+                  ok: { type: boolean, const: true }
+                  token: { type: string }
+                  user: { $ref: "#/components/schemas/User" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/auth/org:
+    post:
+      summary: Switch the active workspace
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [orgId]
+              properties:
+                orgId: { type: string }
+      responses:
+        "200":
+          description: Workspace switched
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/org:
+    patch:
+      summary: Update the active workspace
+      description: Owner only. Plan changes return 403 in production.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 60 }
+                plan: { $ref: "#/components/schemas/PlanId" }
+      responses:
+        "200":
+          description: Workspace updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [org]
+                properties:
+                  org: { $ref: "#/components/schemas/Org" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/workflows:
+    get:
+      summary: List workflows in the active workspace
+      responses:
+        "200":
+          description: Workflows
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflows]
+                properties:
+                  workflows:
+                    type: array
+                    items: { $ref: "#/components/schemas/Workflow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      summary: Create a workflow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string }
+                templateId: { type: string }
+                graph: { $ref: "#/components/schemas/WorkflowGraph" }
+      responses:
+        "201":
+          description: Workflow created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflow]
+                properties:
+                  workflow: { $ref: "#/components/schemas/Workflow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/workflows/{id}:
+    parameters:
+      - $ref: "#/components/parameters/WorkflowId"
+    get:
+      summary: Get a workflow
+      responses:
+        "200":
+          description: Workflow
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflow]
+                properties:
+                  workflow: { $ref: "#/components/schemas/Workflow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: Update a workflow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                description: { type: string }
+                graph: { $ref: "#/components/schemas/WorkflowGraph" }
+      responses:
+        "200":
+          description: Workflow updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflow]
+                properties:
+                  workflow: { $ref: "#/components/schemas/Workflow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Delete a workflow
+      responses:
+        "200":
+          description: Workflow deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/workflows/{id}/publish:
+    parameters:
+      - $ref: "#/components/parameters/WorkflowId"
+    post:
+      summary: Publish or unpublish a workflow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [publish, unpublish]
+                  default: publish
+      responses:
+        "200":
+          description: Publication updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workflow, schedules]
+                properties:
+                  workflow: { $ref: "#/components/schemas/Workflow" }
+                  schedules: { type: array, items: { type: object } }
+                  plan: { $ref: "#/components/schemas/PlanId" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/workflows/{id}/run:
+    parameters:
+      - $ref: "#/components/parameters/WorkflowId"
+    post:
+      summary: Run a workflow
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                nodeId: { type: string }
+                data: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Run started or completed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run]
+                properties:
+                  run: { $ref: "#/components/schemas/RunWithSteps" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/workflows/{id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/WorkflowId"
+      - $ref: "#/components/parameters/Limit"
+    get:
+      summary: List runs for a workflow
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/runs:
+    get:
+      summary: List runs in the active workspace
+      parameters:
+        - name: workflowId
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Run" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/runs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Get a run with its steps
+      responses:
+        "200":
+          description: Run
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run]
+                properties:
+                  run: { $ref: "#/components/schemas/RunWithSteps" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/runs/{id}/approve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Approve or reject a waiting approval step
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nodeId, approved]
+              properties:
+                nodeId: { type: string }
+                approved: { type: boolean }
+      responses:
+        "200":
+          description: Run resumed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run]
+                properties:
+                  run: { $ref: "#/components/schemas/RunWithSteps" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/credentials:
+    get:
+      summary: List connections
+      responses:
+        "200":
+          description: Connections
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credentials]
+                properties:
+                  credentials:
+                    type: array
+                    items: { $ref: "#/components/schemas/Credential" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      summary: Create a connection
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, secrets]
+              properties:
+                name: { type: string }
+                type: { type: string }
+                secrets: { type: object, additionalProperties: { type: string } }
+      responses:
+        "201":
+          description: Connection created
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credential]
+                properties:
+                  credential: { $ref: "#/components/schemas/Credential" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+  /api/credentials/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      summary: Delete a connection
+      responses:
+        "200":
+          description: Connection deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean, const: true }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/ai/build:
+    post:
+      summary: Build a workflow plan from a prompt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string, maxLength: 1500 }
+      responses:
+        "200":
+          description: Planned workflow
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/ai/assistant:
+    post:
+      summary: Chat with the AI builder assistant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messages]
+              properties:
+                messages:
+                  type: array
+                  items: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Assistant result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [result]
+                properties:
+                  result: { type: object, additionalProperties: true }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/search:
+    get:
+      summary: Search workflows or templates
+      description: Uses cursor pagination via `cursor` and `nextCursor`.
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 200 }
+        - name: type
+          in: query
+          schema: { type: string, enum: [workflow, template], default: workflow }
+        - name: status
+          in: query
+          schema: { type: string, enum: [draft, published] }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SearchResponse"
+                  - type: object
+                    required: [tookMs]
+                    properties:
+                      tookMs: { type: number }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/hooks/{workflowId}:
+    parameters:
+      - name: workflowId
+        in: path
+        required: true
+        description: Published workflow webhook id
+        schema: { type: string }
+    post:
+      summary: Trigger a published webhook workflow
+      description: |
+        When the webhook trigger has a secret, it must match the
+        `x-webhook-secret` header (checked before rate limiting). Rate limit is
+        120 requests per minute per IP+workflow. No idempotency key is supported;
+        callers should correlate on the returned `runId`.
+      security: []
+      parameters:
+        - name: x-webhook-secret
+          in: header
+          schema: { type: string }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+          application/x-www-form-urlencoded:
+            schema: { type: object, additionalProperties: { type: string } }
+          text/plain:
+            schema: { type: string }
+      responses:
+        "202":
+          description: Run started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, status]
+                properties:
+                  ok: { type: boolean, const: true }
+                  runId: { type: string }
+                  status: { $ref: "#/components/schemas/RunStatus" }
+        "401": { $ref: "#/components/responses/Error" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/forms/{workflowId}/{nodeId}:
+    parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: nodeId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Get a published form definition
+      security: []
+      responses:
+        "200":
+          description: Form
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FormDefinition" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      summary: Submit a published form
+      description: 30 submissions per 5 minutes per IP+workflow.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: true }
+      responses:
+        "200":
+          description: Run started
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, runId, status]
+                properties:
+                  ok: { type: boolean, const: true }
+                  runId: { type: string }
+                  status: { $ref: "#/components/schemas/RunStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/Error" }
+  /api/chat/{workflowId}/{nodeId}:
+    parameters:
+      - name: workflowId
+        in: path
+        required: true
+        schema: { type: string }
+      - name: nodeId
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Send a message to a published chat workflow
+      description: 20 messages per minute per IP+workflow.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 2000 }
+      responses:
+        "200":
+          description: Chat reply
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reply, runId, status]
+                properties:
+                  reply: { type: string }
+                  runId: { type: string }
+                  status: { $ref: "#/components/schemas/RunStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "402": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: pf_session
+    sessionHeader:
+      type: apiKey
+      in: header
+      name: x-pf-session
+  parameters:
+    WorkflowId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, default: 30 }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Sign in required
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Rate limited
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt is allowed
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    PlanId:
+      type: string
+      enum: [starter, pro, scale]
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+    Org:
+      type: object
+      required: [id, name, plan]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        plan: { $ref: "#/components/schemas/PlanId" }
+        createdAt: { type: integer }
+    WorkflowGraph:
+      type: object
+      required: [nodes, edges]
+      properties:
+        nodes: { type: array, items: { type: object, additionalProperties: true } }
+        edges: { type: array, items: { type: object, additionalProperties: true } }
+    Workflow:
+      type: object
+      required: [id, orgId, name, description, graph, status, version]
+      properties:
+        id: { type: string }
+        orgId: { type: string }
+        name: { type: string }
+        description: { type: string }
+        graph: { $ref: "#/components/schemas/WorkflowGraph" }
+        status: { type: string, enum: [draft, published] }
+        version: { type: integer }
+        webhookId: { type: [string, "null"] }
+        publishedAt: { type: [integer, "null"] }
+        createdAt: { type: integer }
+        updatedAt: { type: integer }
+    RunStatus:
+      type: string
+      enum: [running, success, error, waiting, cancelled]
+    Run:
+      type: object
+      required: [id, orgId, workflowId, workflowName, status, trigger, startedAt]
+      properties:
+        id: { type: string }
+        orgId: { type: string }
+        workflowId: { type: string }
+        workflowName: { type: string }
+        workflowVersion: { type: integer }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        trigger: { type: string }
+        triggerData: { type: object, additionalProperties: true }
+        startedAt: { type: integer }
+        finishedAt: { type: [integer, "null"] }
+        error: { type: [string, "null"] }
+    RunWithSteps:
+      allOf:
+        - $ref: "#/components/schemas/Run"
+        - type: object
+          required: [steps]
+          properties:
+            steps: { type: array, items: { type: object, additionalProperties: true } }
+            graph:
+              oneOf:
+                - $ref: "#/components/schemas/WorkflowGraph"
+                - type: "null"
+    Credential:
+      type: object
+      required: [id, orgId, name, type, createdAt]
+      properties:
+        id: { type: string }
+        orgId: { type: string }
+        name: { type: string }
+        type: { type: string }
+        createdAt: { type: integer }
+    FormField:
+      type: object
+      required: [key, label, type]
+      properties:
+        key: { type: string }
+        label: { type: string }
+        type: { type: string }
+    FormDefinition:
+      type: object
+      required: [title, description, fields]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        fields:
+          type: array
+          items: { $ref: "#/components/schemas/FormField" }
+    SearchResult:
+      type: object
+      required: [type, id, title, snippet, score, status, category, updatedAt]
+      properties:
+        type: { type: string, enum: [workflow, template] }
+        id: { type: string }
+        title: { type: string }
+        snippet: { type: string }
+        score: { type: number }
+        status: { type: string }
+        category: { type: string }
+        updatedAt: { type: integer }
+    SearchResponse:
+      type: object
+      required: [query, type, results, total, nextCursor]
+      properties:
+        query: { type: string }
+        type: { type: string, enum: [workflow, template] }
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/SearchResult" }
+        total: { type: integer }
+        nextCursor: { type: [string, "null"] }

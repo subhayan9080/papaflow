@@ -324,11 +324,21 @@ export function createUserWithOrg(input: { email: string; name: string; password
   return { user: toUser(db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as Row), org: toOrg(db.prepare("SELECT * FROM orgs WHERE id = ?").get(orgId) as Row) };
 }
 
-const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+export const SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+
+let ephemeralSessionKey: Buffer | null = null;
 
 function sessionSigningKey(): Buffer {
-  const secret = process.env.PAPAFLOW_SESSION_SECRET || process.env.PAPAFLOW_SECRET_KEY || "papaflow-session-signing-key";
-  return crypto.createHash("sha256").update(secret).digest();
+  const secret = process.env.PAPAFLOW_SESSION_SECRET;
+  if (process.env.NODE_ENV === "production") {
+    if (!secret || secret.length < 32) {
+      throw new Error("PAPAFLOW_SESSION_SECRET must be set to at least 32 characters in production to sign sessions.");
+    }
+    return crypto.createHash("sha256").update(secret).digest();
+  }
+  if (secret) return crypto.createHash("sha256").update(secret).digest();
+  if (!ephemeralSessionKey) ephemeralSessionKey = crypto.randomBytes(32);
+  return ephemeralSessionKey;
 }
 
 function signSessionPayload(encoded: string): string {

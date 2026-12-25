@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import * as signUpRoute from "@/app/api/auth/sign-up/route";
 import * as signInRoute from "@/app/api/auth/sign-in/route";
@@ -21,8 +22,16 @@ import * as credentialsRoute from "@/app/api/credentials/route";
 import * as credentialRoute from "@/app/api/credentials/[id]/route";
 import * as searchRoute from "@/app/api/search/route";
 import * as orgRoute from "@/app/api/org/route";
+import * as authOrgRoute from "@/app/api/auth/org/route";
 import { checkRunQuota } from "./runner";
-import { getDb } from "./db";
+import { createSession, getDb, getSession } from "./db";
+import { resetRateLimits } from "./rate-limit";
+
+function setNodeEnv(value: string | undefined) {
+  const env = process.env as Record<string, string | undefined>;
+  if (value === undefined) delete env.NODE_ENV;
+  else env.NODE_ENV = value;
+}
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "papaflow-api-test-"));
 process.env.PAPAFLOW_DB_PATH = path.join(tmpDir, "test.db");
@@ -100,6 +109,10 @@ const approvalGraph = {
     { source: "approve", target: "done", sourceHandle: "approved" },
   ],
 };
+
+beforeEach(() => {
+  resetRateLimits();
+});
 
 afterAll(async () => {
   try {
@@ -181,6 +194,69 @@ describe("auth and sessions", () => {
     expect(out.status).toBe(200);
     expect((await workflowsRoute.GET(request("/api/workflows", { cookie: freshCookie }))).status).toBe(401);
     expect((await workflowsRoute.GET(request("/api/workflows", { cookie }))).status).toBe(200);
+  });
+
+  it("switches the active workspace for the side panel org switcher", async () => {
+    const first = await newWorkspace();
+    const second = await newWorkspace();
+    const firstSession = getSession(first.cookie);
+    const secondSession = getSession(second.cookie);
+    expect(firstSession).not.toBeNull();
+    expect(secondSession).not.toBeNull();
+    const userId = firstSession!.user.id;
+    const targetOrgId = secondSession!.org.id;
+
+    const unauthenticated = await authOrgRoute.POST(
+      request("/api/auth/org", { method: "POST", body: { orgId: targetOrgId } }),
+    );
+    expect(unauthenticated.status).toBe(401);
+
+    const missing = await authOrgRoute.POST(request("/api/auth/org", { method: "POST", body: {}, cookie: first.cookie }));
+    expect(missing.status).toBe(400);
+    expect((await jsonBody(missing)).error).toBe("orgId is required.");
+
+    const nonMember = await authOrgRoute.POST(
+      request("/api/auth/org", { method: "POST", body: { orgId: targetOrgId }, cookie: first.cookie }),
+    );
+    expect(nonMember.status).toBe(403);
+    expect((await jsonBody(nonMember)).error).toBe("You are not a member of that workspace.");
+    expect(getSession(first.cookie)?.org.id).toBe(firstSession!.org.id);
+
+    getDb()
+      .prepare("INSERT INTO memberships (user_id, org_id, role, created_at) VALUES (?,?,?,?)")
+      .run(userId, targetOrgId, "member", Date.now());
+
+    const switched = await authOrgRoute.POST(
+      request("/api/auth/org", { method: "POST", body: { orgId: targetOrgId }, cookie: first.cookie }),
+    );
+    expect(switched.status).toBe(200);
+    expect((await jsonBody(switched)).ok).toBe(true);
+    const switchedCookie = sessionCookie(switched);
+    expect(switchedCookie).not.toBe("");
+    expect(getSession(switchedCookie)?.org.id).toBe(targetOrgId);
+    expect((await workflowsRoute.GET(request("/api/workflows", { cookie: switchedCookie }))).status).toBe(200);
+  });
+
+  it("rate limits repeated sign-in attempts with 429 and Retry-After", async () => {
+    const { email } = await newWorkspace();
+    const headers = { "x-forwarded-for": "203.0.113.50" };
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const wrong = await signInRoute.POST(
+        request("/api/auth/sign-in", { method: "POST", body: { email, password: "wrong-password" }, headers }),
+      );
+      expect(wrong.status).toBe(401);
+    }
+    const blocked = await signInRoute.POST(
+      request("/api/auth/sign-in", { method: "POST", body: { email, password: "correct-horse-battery" }, headers }),
+    );
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await jsonBody(blocked)).error).toMatch(/too many requests/i);
+
+    const otherEmail = await signInRoute.POST(
+      request("/api/auth/sign-in", { method: "POST", body: { email: nextEmail("other"), password: "wrong-password" }, headers }),
+    );
+    expect(otherEmail.status).toBe(401);
   });
 
   it("opens the seeded demo workspace and runs its published form workflow end to end", async () => {
@@ -749,5 +825,58 @@ describe("connections, search and workspace settings", () => {
     const scale = await orgRoute.PATCH(request("/api/org", { method: "PATCH", body: { plan: "scale" }, cookie }));
     expect(scale.status).toBe(200);
     expect((await jsonBody(scale)).org.plan).toBe("scale");
+  });
+
+  it("rejects workspace changes from non-owner members", async () => {
+    const { cookie, email } = await newWorkspace();
+    getDb().prepare("UPDATE memberships SET role = 'member' WHERE user_id = (SELECT id FROM users WHERE email = ?)").run(email);
+
+    const rename = await orgRoute.PATCH(request("/api/org", { method: "PATCH", body: { name: "Member Rename" }, cookie }));
+    expect(rename.status).toBe(403);
+    expect((await jsonBody(rename)).error).toBe("Only the workspace owner can change settings.");
+
+    const upgrade = await orgRoute.PATCH(request("/api/org", { method: "PATCH", body: { plan: "pro" }, cookie }));
+    expect(upgrade.status).toBe(403);
+  });
+
+  it("rejects plan changes in production but still allows owner name changes", async () => {
+    const { cookie } = await newWorkspace();
+    const previous = process.env.NODE_ENV;
+    setNodeEnv("production");
+    try {
+      const plan = await orgRoute.PATCH(request("/api/org", { method: "PATCH", body: { plan: "pro" }, cookie }));
+      expect(plan.status).toBe(403);
+      expect((await jsonBody(plan)).error).toBe("Plan changes are handled through billing.");
+
+      const rename = await orgRoute.PATCH(request("/api/org", { method: "PATCH", body: { name: "Prod Workspace" }, cookie }));
+      expect(rename.status).toBe(200);
+      expect((await jsonBody(rename)).org.name).toBe("Prod Workspace");
+    } finally {
+      setNodeEnv(previous);
+    }
+  });
+
+  it("errors when signing sessions in production without a long enough secret", async () => {
+    const { email } = await newWorkspace();
+    const db = getDb();
+    const user = db.prepare("SELECT id FROM users WHERE email = ?").get(email) as { id: string };
+    const org = db.prepare("SELECT org_id AS id FROM memberships WHERE user_id = ?").get(user.id) as { id: string };
+    const previousEnv = process.env.NODE_ENV;
+    const previousSecret = process.env.PAPAFLOW_SESSION_SECRET;
+    setNodeEnv("production");
+    try {
+      delete process.env.PAPAFLOW_SESSION_SECRET;
+      expect(() => createSession(user.id, org.id)).toThrow(/PAPAFLOW_SESSION_SECRET/);
+
+      process.env.PAPAFLOW_SESSION_SECRET = "too-short";
+      expect(() => createSession(user.id, org.id)).toThrow(/at least 32 characters/);
+
+      process.env.PAPAFLOW_SESSION_SECRET = "s".repeat(40);
+      expect(createSession(user.id, org.id)).toMatch(/^ses_/);
+    } finally {
+      setNodeEnv(previousEnv);
+      if (previousSecret === undefined) delete process.env.PAPAFLOW_SESSION_SECRET;
+      else process.env.PAPAFLOW_SESSION_SECRET = previousSecret;
+    }
   });
 });

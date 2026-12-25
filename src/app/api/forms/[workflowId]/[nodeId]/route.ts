@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { withDbRead, withDbWrite } from "@/lib/persistence";
 import { getOrg, getWorkflowByWebhook, usageThisMonth } from "@/lib/db";
 import { bad, json, readJson } from "@/lib/http";
+import { rateLimit } from "@/lib/rate-limit";
 import { checkRunQuota, planViolations, startRun } from "@/lib/runner";
 import type { TriggerKind } from "@/lib/types";
 
@@ -38,6 +39,8 @@ async function GETImpl(_req: NextRequest, ctx: Ctx) {
 
 async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const { workflowId, nodeId } = await ctx.params;
+  const limited = rateLimit(req, [{ name: "form-submit", identifier: workflowId, limit: 30, windowMs: 5 * 60_000 }]);
+  if (limited) return limited;
   const wf = getWorkflowByWebhook(workflowId);
   if (!wf || wf.status !== "published") return bad("This form is not published yet.", 404);
   const node = wf.graph.nodes.find((n) => n.id === nodeId && n.type === "trigger.form");

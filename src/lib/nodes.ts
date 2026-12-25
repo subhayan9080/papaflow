@@ -1,6 +1,7 @@
 import vm from "node:vm";
 import { chatComplete } from "./ai";
 import type { NodeExecContext, NodeExecResult, NodeExecutor } from "./engine";
+import { safeFetch } from "./ssrf";
 import { parseJsonTemplate, renderString, renderValue, toNumber, type TemplateScope } from "./template";
 
 function scopeOf(ctx: NodeExecContext): TemplateScope {
@@ -176,7 +177,11 @@ const httpNode: NodeExecutor = async (ctx) => {
   const timeoutSec = Math.max(1, Math.min(60, Number(c.timeout) || 20));
   let res: Response;
   try {
-    res = await ctx.fetchImpl(url, { method, headers: headerMap, body, signal: AbortSignal.timeout(timeoutSec * 1000) });
+    res = await safeFetch(
+      url,
+      { method, headers: headerMap, body, signal: AbortSignal.timeout(timeoutSec * 1000) },
+      { fetchImpl: ctx.fetchImpl },
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Request to ${url} failed: ${msg}`);

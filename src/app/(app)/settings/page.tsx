@@ -21,6 +21,7 @@ export default async function SettingsPage() {
       usage={{ runs: usageThisMonth(org.id), workflows: countWorkflows(org.id), credentials: countCredentials(org.id) }}
       limits={{ runs: plan.runLimit, workflows: plan.workflowLimit, credentials: plan.credentialLimit }}
       aiProvider={aiProviderName(process.env)}
+      planChangesLocked={process.env.NODE_ENV === "production"}
     />
   );
 }

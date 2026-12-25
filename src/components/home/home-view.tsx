@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
-  ArrowUp,
   CircleAlert,
   LayoutTemplate,
   LoaderCircle,
@@ -30,7 +29,6 @@ const MAX_FILE_CHARS = 4000;
 
 interface HomeViewProps {
   firstName: string;
-  planName: string;
   aiEnabled: boolean;
 }
 
@@ -46,7 +44,7 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
-export function HomeView({ firstName, planName, aiEnabled }: HomeViewProps) {
+export function HomeView({ firstName, aiEnabled }: HomeViewProps) {
   const router = useRouter();
   const [prompt, setPrompt] = useState("");
   const [attached, setAttached] = useState<Attachment | null>(null);
@@ -210,10 +208,6 @@ export function HomeView({ firstName, planName, aiEnabled }: HomeViewProps) {
   return (
     <div className="hm-wrap">
       <section className="hm-hero">
-        <span className="hm-eyebrow">
-          <span className="hm-eyebrow-dot" aria-hidden="true" />
-          AI workflow builder
-        </span>
         <h1 className="hm-title">Hi {firstName}, what are we automating?</h1>
         <p className="hm-sub">
           Describe your idea in plain English. PapaFlow plans the trigger and steps for you, then opens the
@@ -300,10 +294,6 @@ export function HomeView({ firstName, planName, aiEnabled }: HomeViewProps) {
             </div>
 
             <div className="hm-prompt-actions">
-              <span className="hm-prompt-foot m-0 px-0">
-                <Sparkles size={14} className="text-accent" aria-hidden="true" />
-                <span>AI builder · {planName}</span>
-              </span>
               <button type="submit" className="hm-build-btn" disabled={busy}>
                 {phase === "asking" ? (
                   <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />
@@ -311,15 +301,6 @@ export function HomeView({ firstName, planName, aiEnabled }: HomeViewProps) {
                   <Wand2 size={16} aria-hidden="true" />
                 )}
                 {phase === "asking" ? "Planning…" : "Build"}
-              </button>
-              <button
-                type="submit"
-                className="hm-send-btn"
-                disabled={busy}
-                aria-label="Send description to the AI builder"
-                title="Send description to the AI builder"
-              >
-                <ArrowUp size={18} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -350,9 +331,9 @@ export function HomeView({ firstName, planName, aiEnabled }: HomeViewProps) {
         {!aiEnabled && !error && phase === "idle" && (
           <p className="hm-prompt-foot justify-center">
             <TriangleAlert size={14} className="text-accent" aria-hidden="true" />
-            The AI builder is included on Pro and Scale.{" "}
+            AI builder is on Pro.{" "}
             <Link href="/settings" className="font-semibold text-accent underline">
-              Compare plans
+              Compare plans.
             </Link>
           </p>
         )}

@@ -8,9 +8,11 @@ import type { PlanId } from "@/lib/types";
 async function PATCHImpl(req: NextRequest) {
   const session = sessionFromRequest(req);
   if (!session) return unauthorized();
+  if (session.role !== "owner") return bad("Only the workspace owner can change settings.", 403);
   const body = await readJson(req);
   let plan: PlanId | undefined;
   if (body.plan !== undefined) {
+    if (process.env.NODE_ENV === "production") return bad("Plan changes are handled through billing.", 403);
     const found = PLANS.find((p) => p.id === body.plan);
     if (!found) return bad("Unknown plan.");
     plan = found.id;

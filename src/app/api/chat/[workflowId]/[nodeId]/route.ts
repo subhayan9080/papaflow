@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getRunWithSteps, getWorkflowByWebhook, usageThisMonth } from "@/lib/db";
 import { bad, json, readJson } from "@/lib/http";
+import { rateLimit } from "@/lib/rate-limit";
 import { checkRunQuota, planViolations, startRun } from "@/lib/runner";
 import type { TriggerKind } from "@/lib/types";
 
@@ -9,6 +10,8 @@ type Ctx = { params: Promise<{ workflowId: string; nodeId: string }> };
 
 async function POSTImpl(req: NextRequest, ctx: Ctx) {
   const { workflowId, nodeId } = await ctx.params;
+  const limited = rateLimit(req, [{ name: "chat-message", identifier: workflowId, limit: 20, windowMs: 60_000 }]);
+  if (limited) return limited;
   const wf = getWorkflowByWebhook(workflowId);
   if (!wf || wf.status !== "published") return bad("This chat page is not published yet.", 404);
   const node = wf.graph.nodes.find((n) => n.id === nodeId && n.type === "trigger.chat");

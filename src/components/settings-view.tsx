@@ -14,6 +14,7 @@ interface Props {
   usage: { runs: number; workflows: number; credentials: number };
   limits: { runs: number; workflows: number; credentials: number };
   aiProvider: string | null;
+  planChangesLocked: boolean;
 }
 
 function Meter({ label, used, limit }: { label: string; used: number; limit: number }) {
@@ -32,8 +33,10 @@ function Meter({ label, used, limit }: { label: string; used: number; limit: num
   );
 }
 
-export function SettingsView({ org, user, members, plans, usage, limits, aiProvider }: Props) {
+export function SettingsView({ org, user, members, plans, usage, limits, aiProvider, planChangesLocked }: Props) {
   const router = useRouter();
+  const isOwner = user.role === "owner";
+  const canChangePlan = isOwner && !planChangesLocked;
   const [name, setName] = useState(org.name);
   const [plan, setPlan] = useState<PlanId>(org.plan);
   const [busy, setBusy] = useState<string | null>(null);
@@ -41,6 +44,7 @@ export function SettingsView({ org, user, members, plans, usage, limits, aiProvi
 
   async function saveName(e: React.FormEvent) {
     e.preventDefault();
+    if (!isOwner) return;
     setNotice(null);
     if (name.trim().length < 2) return setNotice({ tone: "error", text: "Workspace name must be at least 2 characters." });
     setBusy("name");
@@ -55,7 +59,7 @@ export function SettingsView({ org, user, members, plans, usage, limits, aiProvi
   }
 
   async function changePlan(next: PlanId) {
-    if (next === plan || busy) return;
+    if (!canChangePlan || next === plan || busy) return;
     setNotice(null);
     setBusy(`plan-${next}`);
     const res = await fetch("/api/org", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ plan: next }) });
@@ -89,19 +93,26 @@ export function SettingsView({ org, user, members, plans, usage, limits, aiProvi
         <form onSubmit={saveName} className="mt-4 flex max-w-md flex-col gap-2 sm:flex-row sm:items-end">
           <div className="flex-1">
             <label className="label" htmlFor="org-name">Workspace name</label>
-            <input id="org-name" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
+            <input id="org-name" className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} disabled={!isOwner} />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy !== null || name.trim() === org.name}>
+          <button type="submit" className="btn btn-primary" disabled={!isOwner || busy !== null || name.trim() === org.name}>
             {busy === "name" && <Loader2 size={15} className="animate-spin" />} Save name
           </button>
         </form>
+        {!isOwner && <p className="mt-3 text-xs text-muted">Only the workspace owner can change workspace settings.</p>}
       </section>
 
       <section className="mt-6">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <h2 className="text-base font-semibold">Plan and usage</h2>
-            <p className="text-xs text-muted">Limits apply immediately when you change plans. Billing is simulated in this self-hosted workspace — no card is charged.</p>
+            <p className="text-xs text-muted">
+              {!isOwner
+                ? "Only the workspace owner can change the plan."
+                : planChangesLocked
+                  ? "Plan changes are handled through billing."
+                  : "Limits apply immediately when you change plans. Billing is simulated in this self-hosted workspace — no card is charged."}
+            </p>
           </div>
         </div>
         <div className="mt-4 grid gap-4 md:grid-cols-3">
@@ -128,7 +139,7 @@ export function SettingsView({ org, user, members, plans, usage, limits, aiProvi
                 <button
                   type="button"
                   className={`btn mt-5 w-full ${current ? "" : p.price > 0 ? "btn-primary" : ""}`}
-                  disabled={current || busy !== null}
+                  disabled={current || busy !== null || !canChangePlan}
                   onClick={() => void changePlan(p.id)}
                 >
                   {busy === `plan-${p.id}` && <Loader2 size={15} className="animate-spin" />}

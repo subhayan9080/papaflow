@@ -10,7 +10,6 @@ import {
   Command,
   History,
   Home,
-  LayoutDashboard,
   LayoutGrid,
   LoaderCircle,
   LogOut,
@@ -43,11 +42,8 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
-const PANEL_KEY = "pf_workspace_panel";
-
 const RAIL = [
   { href: "/home", label: "Home", icon: Home },
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/workflows", label: "Workflows", icon: WorkflowIcon },
   { href: "/runs", label: "Runs", icon: History },
   { href: "/templates", label: "Templates", icon: LayoutGrid },
@@ -55,11 +51,40 @@ const RAIL = [
   { href: "/help", label: "Help", icon: CircleHelp },
 ];
 
-const SUBNAV = [
-  { href: "/home", label: "Home" },
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/welcome", label: "Welcome" },
-  { href: "/settings", label: "Settings" },
+interface PanelItem {
+  label: string;
+  href?: string;
+  badge?: "plan";
+}
+
+const PANEL_SECTIONS: { title: string; items: PanelItem[] }[] = [
+  {
+    title: "Organization",
+    items: [
+      { href: "/dashboard", label: "Dashboard" },
+      { label: "Analytics" },
+      { label: "Team members" },
+      { label: "User roles" },
+      { href: "/settings", label: "Settings" },
+    ],
+  },
+  {
+    title: "My plan",
+    items: [
+      { label: "Subscription", badge: "plan" },
+      { label: "Run usage" },
+      { label: "Billing" },
+    ],
+  },
+  {
+    title: "Utilities",
+    items: [
+      { label: "Variables" },
+      { label: "API keys" },
+      { label: "Audit log" },
+      { label: "Notifications" },
+    ],
+  },
 ];
 
 interface SearchHit {
@@ -83,9 +108,10 @@ function initials(name: string) {
 export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, children }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [panelOpen, setPanelOpen] = useState(true);
-  const [panelReady, setPanelReady] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const avatarRef = useRef<HTMLDivElement>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [switching, setSwitching] = useState(false);
@@ -98,29 +124,51 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    try {
-      setPanelOpen(localStorage.getItem(PANEL_KEY) !== "hidden");
-    } catch {
-      /* storage unavailable: keep the panel open */
-    }
-    setPanelReady(true);
     const root = document.documentElement.dataset.theme;
     setTheme(root === "dark" ? "dark" : root === "light" ? "light" : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
   }, []);
 
   useEffect(() => {
-    if (!panelReady) return;
     try {
-      localStorage.setItem(PANEL_KEY, panelOpen ? "open" : "hidden");
+      if (localStorage.getItem("pf_panel") === "closed") setPanelOpen(false);
     } catch {
       /* ignore */
     }
-  }, [panelOpen, panelReady]);
+  }, []);
+
+  function togglePanel() {
+    setPanelOpen((open) => {
+      const next = !open;
+      try {
+        localStorage.setItem("pf_panel", next ? "open" : "closed");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
 
   useEffect(() => {
     setMobileOpen(false);
+    setAvatarOpen(false);
     setSearchOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!avatarOpen) return;
+    function onPointerDown(e: PointerEvent) {
+      if (avatarRef.current && !avatarRef.current.contains(e.target as Node)) setAvatarOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setAvatarOpen(false);
+    }
+    document.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [avatarOpen]);
 
   const openSearch = useCallback(() => {
     setQuery("");
@@ -237,89 +285,118 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
     </nav>
   );
 
-  const panelBody = (
-    <div className="pf-panel-inner">
-      <div className="pf-workspace-head">
-        <span className="pf-logo-mark" aria-hidden="true">P</span>
-        <div className="min-w-0">
-          <p className="pf-brand-name">PapaFlow</p>
-          <p className="pf-brand-sub">{orgs.find((o) => o.id === org.id)?.name ?? org.name}</p>
-        </div>
-      </div>
+  const planLabel = org.plan.charAt(0).toUpperCase() + org.plan.slice(1);
 
-      <div className="pf-panel-section">
-        <label htmlFor="pf-org-switch" className="pf-panel-eyebrow">Workspace</label>
-        <div className="relative">
-          <select
-            id="pf-org-switch"
-            className="pf-org-select"
-            value={org.id}
-            onChange={(e) => switchOrg(e.target.value)}
-            disabled={switching}
-            aria-label="Switch workspace"
-          >
-            {orgs.map((o) => (
-              <option key={o.id} value={o.id}>{o.name}</option>
-            ))}
-          </select>
-          <ChevronDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted" aria-hidden="true" />
-        </div>
-      </div>
-
-      <nav className="pf-subnav" aria-label="Workspace">
-        {SUBNAV.map((item) => {
-          const active = pathname === item.href || (item.href !== "/home" && pathname.startsWith(`${item.href}/`));
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={`pf-subnav-item${active ? " is-active" : ""}`}
-              aria-current={active ? "page" : undefined}
-              onClick={() => setMobileOpen(false)}
+  function renderPanel(idPrefix: string) {
+    return (
+      <div className="pf-panel-inner">
+        <div className="pf-panel-org">
+          <span className="pf-panel-org-mark" aria-hidden="true">
+            {org.name.trim().charAt(0).toUpperCase() || "P"}
+          </span>
+          <div className="pf-ws-switch pf-panel-org-switch">
+            <label htmlFor={`${idPrefix}-org-switch`} className="sr-only">Workspace</label>
+            <select
+              id={`${idPrefix}-org-switch`}
+              className="pf-org-select pf-org-panel"
+              value={org.id}
+              onChange={(e) => switchOrg(e.target.value)}
+              disabled={switching}
+              aria-label="Switch workspace"
+              title={orgs.find((o) => o.id === org.id)?.name ?? org.name}
             >
-              {item.label}
+              {orgs.map((o) => (
+                <option key={o.id} value={o.id}>{o.name}</option>
+              ))}
+            </select>
+            <ChevronDown size={15} className="pf-ws-chevron" aria-hidden="true" />
+          </div>
+        </div>
+
+        {PANEL_SECTIONS.map((section) => (
+          <div className="pf-panel-section" key={section.title}>
+            <p className="pf-panel-title">{section.title}</p>
+            <nav className="pf-subnav" aria-label={section.title}>
+              {section.items.map((item) => {
+                if (item.href) {
+                  const active = isActive(pathname, item.href);
+                  return (
+                    <Link
+                      key={item.label}
+                      href={item.href}
+                      className={`pf-subnav-item${active ? " is-active" : ""}`}
+                      aria-current={active ? "page" : undefined}
+                      onClick={() => setMobileOpen(false)}
+                    >
+                      <span className="pf-subnav-label">{item.label}</span>
+                      {item.badge === "plan" && <span className="pf-subnav-badge">{planLabel}</span>}
+                    </Link>
+                  );
+                }
+                return (
+                  <span
+                    key={item.label}
+                    className="pf-subnav-item is-disabled"
+                    aria-disabled="true"
+                    title="Coming soon"
+                  >
+                    <span className="pf-subnav-label">{item.label}</span>
+                    {item.badge === "plan" && <span className="pf-subnav-badge">{planLabel}</span>}
+                    <span className="pf-subnav-soon">Coming soon</span>
+                  </span>
+                );
+              })}
+            </nav>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const avatarMenu = (
+    <div className="pf-avatar-wrap" ref={avatarRef}>
+      <button
+        type="button"
+        className="pf-avatar pf-avatar-btn"
+        onClick={() => setAvatarOpen((v) => !v)}
+        aria-haspopup="menu"
+        aria-expanded={avatarOpen}
+        aria-label={`Account menu for ${user.name}`}
+        title={user.name}
+      >
+        {userInitials}
+      </button>
+      {avatarOpen && (
+        <div className="pf-avatar-menu" role="menu" aria-label="Account">
+          <div className="pf-avatar-id">
+            <span className="pf-avatar" aria-hidden="true">{userInitials}</span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-[13px] font-semibold">{user.name}</span>
+              <span className="block truncate text-xs text-muted">{user.email}</span>
+            </span>
+          </div>
+          <div className="pf-plan-card pf-plan-card-menu">
+            <p className="pf-plan-name">{org.plan.charAt(0).toUpperCase() + org.plan.slice(1)} plan</p>
+            <div className="pf-plan-track" role="meter" aria-valuemin={0} aria-valuemax={runLimit} aria-valuenow={usage} aria-label="Monthly run usage">
+              <span style={{ width: `${usagePct}%` }} />
+            </div>
+            <p className="pf-plan-usage tabular">{usage.toLocaleString()} of {runLimit.toLocaleString()} runs this month</p>
+          </div>
+          <div className="pf-avatar-menu-list">
+            <Link href="/welcome" role="menuitem" className="pf-avatar-item" onClick={() => setAvatarOpen(false)}>
+              Welcome
             </Link>
-          );
-        })}
-      </nav>
-
-      {waitingCount > 0 && (
-        <Link href="/runs?status=waiting" className="pf-waiting-card" onClick={() => setMobileOpen(false)}>
-          <span className="pf-waiting-count tabular">{waitingCount}</span>
-          <span>
-            <span className="block text-[13px] font-semibold text-fg">{waitingCount === 1 ? "run is" : "runs are"} waiting</span>
-            <span className="block text-xs text-muted">Tap to review approvals</span>
-          </span>
-        </Link>
+            <button type="button" role="menuitem" className="pf-avatar-item" onClick={toggleTheme}>
+              {theme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </button>
+            <button type="button" role="menuitem" className="pf-avatar-item" onClick={signOut}>
+              <LogOut size={15} aria-hidden="true" />
+              Sign out
+            </button>
+          </div>
+        </div>
       )}
-
-      <div className="pf-plan-card">
-        <p className="pf-plan-name">{org.plan.charAt(0).toUpperCase() + org.plan.slice(1)} plan</p>
-        <div className="pf-plan-track" role="meter" aria-valuemin={0} aria-valuemax={runLimit} aria-valuenow={usage} aria-label="Monthly run usage">
-          <span style={{ width: `${usagePct}%` }} />
-        </div>
-        <p className="pf-plan-usage tabular">{usage.toLocaleString()} of {runLimit.toLocaleString()} runs this month</p>
-      </div>
-
-      <div className="pf-panel-foot">
-        <div className="flex items-center gap-2.5 px-1">
-          <span className="pf-avatar" aria-hidden="true">{userInitials}</span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold">{user.name}</span>
-            <span className="block truncate text-xs text-muted">{user.email}</span>
-          </span>
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <button type="button" onClick={toggleTheme} className="pf-panel-btn" aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
-            {theme === "dark" ? <Sun size={15} aria-hidden="true" /> : <Moon size={15} aria-hidden="true" />}
-            {theme === "dark" ? "Light mode" : "Dark mode"}
-          </button>
-          <button type="button" onClick={signOut} className="pf-panel-btn">
-            <LogOut size={15} aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
-      </div>
     </div>
   );
 
@@ -334,20 +411,12 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
         {railNav}
       </aside>
 
+      <aside id="pf-side-panel" className="pf-panel" aria-label="Workspace navigation" aria-hidden={mobileOpen || undefined}>
+        {renderPanel("desktop")}
+      </aside>
+
       <div className="pf-shell-body" aria-hidden={mobileOpen || undefined}>
         <header className="pf-topbar">
-          <button
-            type="button"
-            className="pf-icon-btn pf-panel-toggle"
-            onClick={() => setPanelOpen((v) => !v)}
-            aria-expanded={panelOpen}
-            aria-controls="pf-workspace-panel"
-            aria-label={panelOpen ? "Hide workspace panel" : "Show workspace panel"}
-            title={panelOpen ? "Hide workspace panel" : "Show workspace panel"}
-          >
-            {panelOpen ? <PanelLeftClose size={19} aria-hidden="true" /> : <PanelLeftOpen size={19} aria-hidden="true" />}
-          </button>
-
           <button type="button" className="pf-icon-btn pf-mobile-menu" onClick={() => setMobileOpen(true)} aria-label="Open menu" aria-expanded={mobileOpen}>
             <Menu size={21} aria-hidden="true" />
           </button>
@@ -356,6 +425,18 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
             <span className="pf-logo-mark" aria-hidden="true">P</span>
             <span>PapaFlow</span>
           </Link>
+
+          <button
+            type="button"
+            className="pf-icon-btn pf-panel-toggle"
+            onClick={togglePanel}
+            aria-label={panelOpen ? "Hide side panel" : "Show side panel"}
+            aria-expanded={panelOpen}
+            aria-controls="pf-side-panel"
+            title={panelOpen ? "Hide side panel" : "Show side panel"}
+          >
+            {panelOpen ? <PanelLeftClose size={19} aria-hidden="true" /> : <PanelLeftOpen size={19} aria-hidden="true" />}
+          </button>
 
           <button type="button" className="pf-search-trigger" onClick={openSearch} aria-label="Search workflows (Ctrl+K)">
             <Search size={16} aria-hidden="true" />
@@ -369,7 +450,7 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
 
           <div className="pf-topbar-spacer" />
 
-          <Link href="/workflows?new=1" className="pf-new-btn">
+          <Link href="/workflows?new=1" className="pf-new-btn" aria-label="New workflow">
             <Plus size={16} aria-hidden="true" />
             <span>New workflow</span>
           </Link>
@@ -387,38 +468,28 @@ export function AppShell({ user, org, orgs, usage, runLimit, waitingCount, child
             {theme === "dark" ? <Sun size={19} aria-hidden="true" /> : <Moon size={19} aria-hidden="true" />}
           </button>
 
-          <Link href="/settings" className="pf-avatar pf-avatar-btn" aria-label={`Account and settings for ${user.name}`} title={user.name}>
-            {userInitials}
-          </Link>
+          {avatarMenu}
         </header>
 
-        <div className="pf-shell-row">
-          <aside id="pf-workspace-panel" className="pf-panel" aria-label="Workspace panel" aria-hidden={!panelOpen}>
-            {panelBody}
-          </aside>
-
-          <main id="main-content" className="pf-main" tabIndex={-1}>
-            {children}
-          </main>
-        </div>
+        <main id="main-content" className="pf-main" tabIndex={-1}>
+          {children}
+        </main>
       </div>
 
       {mobileOpen && (
         <div className="pf-drawer" role="dialog" aria-modal="true" aria-label="Navigation">
           <button type="button" className="pf-drawer-backdrop" aria-label="Close menu" onClick={() => setMobileOpen(false)} />
-          <div className="pf-drawer-panel">
+          <div className="pf-drawer-panel pf-drawer-panel-rail">
             <aside className="pf-rail pf-rail-drawer" aria-label="PapaFlow">
               <Link href="/home" className="pf-rail-logo" aria-label="PapaFlow home" onClick={() => setMobileOpen(false)}>
                 <span aria-hidden="true">P</span>
               </Link>
               {railNav}
             </aside>
-            <div className="pf-drawer-panel-body">
-              <button type="button" className="pf-drawer-close" onClick={() => setMobileOpen(false)} aria-label="Close menu">
-                <X size={18} aria-hidden="true" />
-              </button>
-              {panelBody}
-            </div>
+            <div className="pf-panel pf-panel-drawer">{renderPanel("mobile")}</div>
+            <button type="button" className="pf-drawer-close pf-drawer-close-rail" onClick={() => setMobileOpen(false)} aria-label="Close menu">
+              <X size={18} aria-hidden="true" />
+            </button>
           </div>
         </div>
       )}

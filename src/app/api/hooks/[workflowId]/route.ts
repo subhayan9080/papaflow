@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { withDbWrite } from "@/lib/persistence";
 import { getOrg, getWorkflowByWebhook, usageThisMonth } from "@/lib/db";
 import { bad, json, sessionFromRequest } from "@/lib/http";
+import { rateLimit } from "@/lib/rate-limit";
 import { checkRunQuota, planViolations, startRun } from "@/lib/runner";
 import type { TriggerKind } from "@/lib/types";
 
@@ -18,6 +19,8 @@ async function POSTImpl(req: NextRequest, ctx: Ctx) {
     const provided = req.headers.get("x-webhook-secret") ?? "";
     if (provided !== secret) return bad("Invalid x-webhook-secret header.", 401);
   }
+  const limited = rateLimit(req, [{ name: "webhook", identifier: workflowId, limit: 120, windowMs: 60_000 }]);
+  if (limited) return limited;
   const org = getOrg(wf.orgId)!;
   const quota = checkRunQuota(usageThisMonth(org.id), org.plan);
   if (quota) return bad(quota, 429);

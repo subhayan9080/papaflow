@@ -48,7 +48,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         return;
       }
       storeSessionToken(data.token);
-      window.location.assign("/dashboard");
+      window.location.assign("/home");
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
       setBusy(null);
@@ -67,7 +67,7 @@ export function AuthForm({ mode }: { mode: "sign-in" | "sign-up" }) {
         return;
       }
       storeSessionToken(data.token);
-      window.location.assign("/dashboard");
+      window.location.assign("/home");
     } catch {
       setError("Could not reach the server. Try again.");
       setBusy(null);

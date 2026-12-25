@@ -4,6 +4,7 @@ import "@fontsource-variable/inter";
 import "@fontsource-variable/jetbrains-mono";
 import { SessionSync } from "@/components/session-sync";
 import "./globals.css";
+import "./command-center.css";
 
 export const metadata: Metadata = {
   title: "PapaFlow — Workflow automation for B2B teams",

@@ -174,7 +174,7 @@ export function LandingPage({ isAuthenticated }: { isAuthenticated: boolean }) {
 
 function SiteHeader({ isAuthenticated }: { isAuthenticated: boolean }) {
   const [open, setOpen] = useState(false);
-  const primaryHref = isAuthenticated ? "/dashboard" : "/sign-up";
+  const primaryHref = isAuthenticated ? "/home" : "/sign-up";
   const primaryLabel = isAuthenticated ? "Open dashboard" : "Start free";
 
   useEffect(() => {
@@ -273,7 +273,7 @@ function SiteHeader({ isAuthenticated }: { isAuthenticated: boolean }) {
 }
 
 function Hero({ isAuthenticated }: { isAuthenticated: boolean }) {
-  const primaryHref = isAuthenticated ? "/dashboard" : "/sign-up";
+  const primaryHref = isAuthenticated ? "/home" : "/sign-up";
   const primaryLabel = isAuthenticated ? "Open dashboard" : "Start free";
 
   return (
@@ -913,7 +913,7 @@ function ClosingCta({ isAuthenticated }: { isAuthenticated: boolean }) {
               </p>
               <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link
-                  href={isAuthenticated ? "/dashboard" : "/sign-up"}
+                  href={isAuthenticated ? "/home" : "/sign-up"}
                   className="pf-btn pf-btn-primary w-full px-6 sm:w-auto"
                 >
                   {isAuthenticated ? "Open dashboard" : "Start free"}
@@ -969,7 +969,7 @@ function SiteFooter({ isAuthenticated }: { isAuthenticated: boolean }) {
             <p className="pf-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-muted">Get started</p>
             <ul className="mt-4 space-y-1">
               <li>
-                <Link href={isAuthenticated ? "/dashboard" : "/sign-up"} className="inline-flex min-h-9 items-center text-sm text-muted transition-colors hover:text-[var(--text)]">
+                <Link href={isAuthenticated ? "/home" : "/sign-up"} className="inline-flex min-h-9 items-center text-sm text-muted transition-colors hover:text-[var(--text)]">
                   {isAuthenticated ? "Open dashboard" : "Create a free workspace"}
                 </Link>
               </li>

@@ -3,6 +3,6 @@ import { AuthForm } from "@/components/auth-form";
 import { getCurrentSession } from "@/lib/session";
 
 export default async function SignUpPage() {
-  if (await getCurrentSession()) redirect("/dashboard");
+  if (await getCurrentSession()) redirect("/home");
   return <AuthForm mode="sign-up" />;
 }

@@ -19,7 +19,8 @@ function providerFromEnv(env: EnvMap): ResolvedProvider | null {
       name: "OpenAI",
       call: async (messages, pref, fetchImpl) => {
         const model = pref === "quality" ? env.OPENAI_MODEL_QUALITY ?? "gpt-4o" : env.OPENAI_MODEL ?? "gpt-4o-mini";
-        const res = await fetchImpl("https://api.openai.com/v1/chat/completions", {
+        const baseUrl = (env.OPENAI_BASE_URL || "https://api.openai.com/v1").replace(/\/+$/, "");
+        const res = await fetchImpl(`${baseUrl}/chat/completions`, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
           body: JSON.stringify({ model, messages }),

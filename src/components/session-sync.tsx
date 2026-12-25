@@ -76,7 +76,7 @@ export function SessionSync() {
       }
       sessionStorage.setItem("pf_session_resumed", "1");
     } catch {}
-    router.replace("/dashboard");
+    router.replace("/home");
   }, [pathname, router]);
 
   return null;
